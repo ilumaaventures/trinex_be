@@ -22,6 +22,14 @@ const FALLBACK_TEMPLATE = `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- Google Tag Manager -->
+    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-K3PX2V4Q"></script>
+    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-P6CH4MP2"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Trinex Systems LLP</title>
     <meta name="description" content="" />
