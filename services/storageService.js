@@ -2,7 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
 import mongoose from "mongoose";
-import { buildCompleteSeo, slugify, generateSitemapXml, generateRobotsTxt } from "./seoService.js";
+import { buildCompleteSeo, slugify, generateSitemapXml, generateRobotsTxt, getAuthoritativeOrigin } from "./seoService.js";
 import { Product } from "../models/Product.js";
 import { Category } from "../models/Category.js";
 import { isMongoConnected, connectDB } from "../config/db.js";
@@ -158,7 +158,7 @@ export async function refreshSitemapFiles() {
 
     const products = await readProducts();
     const categories = await readCategories();
-    const baseUrl = process.env.BASE_URL || "https://trinexsystems.in";
+    const baseUrl = getAuthoritativeOrigin();
     const xml = generateSitemapXml({ products, categories, baseUrl });
     const robots = generateRobotsTxt(baseUrl);
 
@@ -416,17 +416,17 @@ export async function readProducts(queryFilter = {}) {
 }
 
 /**
- * Get Product by ID, slug, or partNumber
+ * Resolve Product by ID, slug, partNumber, or previousSlugs (for 301 redirects)
  */
-export async function getProductById(id) {
+export async function resolveProductBySlugOrId(id) {
   const strId = String(id || "").trim();
-  if (!strId) return null;
+  if (!strId) return { product: null, redirectToSlug: null };
 
   if (isMongoConnected()) {
     try {
       if (mongoose.Types.ObjectId.isValid(strId) && strId.length === 24) {
         const doc = await Product.findById(strId);
-        if (doc) return doc.toJSON();
+        if (doc) return { product: doc.toJSON(), redirectToSlug: null };
       }
       const bySlugOrPart = await Product.findOne({
         $or: [
@@ -434,22 +434,94 @@ export async function getProductById(id) {
           { partNumber: new RegExp(`^${escapeRegex(strId)}$`, "i") },
         ],
       });
-      if (bySlugOrPart) return bySlugOrPart.toJSON();
+      if (bySlugOrPart) return { product: bySlugOrPart.toJSON(), redirectToSlug: null };
+
+      const byPrevSlug = await Product.findOne({ previousSlugs: strId });
+      if (byPrevSlug) {
+        const json = byPrevSlug.toJSON();
+        return { product: json, redirectToSlug: json.slug || null };
+      }
+      return { product: null, redirectToSlug: null };
     } catch {
       // Fallback to list lookup
     }
   }
 
   const items = await readProducts();
-  return (
+  const direct =
     items.find(
       (p) =>
         String(p.id) === strId ||
         String(p._id) === strId ||
         String(p.slug || "").toLowerCase() === strId.toLowerCase() ||
         String(p.partNumber || "").toLowerCase() === strId.toLowerCase()
-    ) || null
+    ) || null;
+  if (direct) return { product: direct, redirectToSlug: null };
+
+  const prevMatch = items.find(
+    (p) => Array.isArray(p.previousSlugs) && p.previousSlugs.includes(strId)
   );
+  if (prevMatch) return { product: prevMatch, redirectToSlug: prevMatch.slug || null };
+
+  return { product: null, redirectToSlug: null };
+}
+
+/**
+ * Get Product by ID, slug, or partNumber
+ */
+export async function getProductById(id) {
+  const { product } = await resolveProductBySlugOrId(id);
+  return product;
+}
+
+/**
+ * Enforce unique product slugs across active `slug` and `previousSlugs`
+ */
+export async function assertUniqueSlug(candidateSlug, excludeId = null) {
+  const cleanSlug = slugify(candidateSlug);
+  if (!cleanSlug) {
+    const err = new Error("A valid product slug is required.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const excludeStr = excludeId ? String(excludeId).trim() : "";
+
+  if (isMongoConnected()) {
+    const query = {
+      $or: [{ slug: cleanSlug }, { previousSlugs: cleanSlug }],
+    };
+    if (excludeStr && mongoose.Types.ObjectId.isValid(excludeStr) && excludeStr.length === 24) {
+      query._id = { $ne: excludeStr };
+    }
+    const conflict = await Product.findOne(query).select("_id partNumber slug").lean();
+    if (conflict && String(conflict._id) !== excludeStr) {
+      const err = new Error(
+        `Slug "${cleanSlug}" is already in use by product "${conflict.partNumber}". Please choose a unique slug.`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+    return cleanSlug;
+  }
+
+  const items = await readProducts();
+  const conflict = items.find((p) => {
+    const pId = String(p._id || p.id || "");
+    if (excludeStr && pId === excludeStr) return false;
+    const pSlug = slugify(p.slug || `${p.partNumber}-${p.category}`);
+    const prev = Array.isArray(p.previousSlugs) ? p.previousSlugs : [];
+    return pSlug === cleanSlug || prev.includes(cleanSlug);
+  });
+
+  if (conflict) {
+    const err = new Error(
+      `Slug "${cleanSlug}" is already in use by product "${conflict.partNumber}". Please choose a unique slug.`
+    );
+    err.statusCode = 409;
+    throw err;
+  }
+  return cleanSlug;
 }
 
 /**
@@ -475,6 +547,7 @@ export async function createProduct(payload) {
   };
 
   const seoData = buildCompleteSeo(enhancedPayload);
+  await assertUniqueSlug(seoData.slug, null);
   const data = {
     ...enhancedPayload,
     ...seoData,
@@ -546,11 +619,19 @@ export async function updateProduct(id, payload) {
   };
 
   const seoData = buildCompleteSeo(enhancedPayload);
+  await assertUniqueSlug(seoData.slug, existingDoc?._id || id);
+  const existingPrevSlugs = Array.isArray(existingDoc?.previousSlugs) ? existingDoc.previousSlugs : [];
+  const nextPrevSlugs =
+    existingDoc?.slug && seoData.slug && existingDoc.slug !== seoData.slug
+      ? Array.from(new Set([...existingPrevSlugs, existingDoc.slug])).filter((s) => s && s !== seoData.slug)
+      : existingPrevSlugs.filter((s) => s && s !== seoData.slug);
+
   const updateData = {
     ...payload,
     ...(category !== undefined ? { category } : {}),
     ...(categoryKey !== undefined ? { categoryKey } : {}),
     ...seoData,
+    previousSlugs: nextPrevSlugs,
     ...(payload.stock !== undefined ? { stock: Number(payload.stock) } : {}),
   };
 

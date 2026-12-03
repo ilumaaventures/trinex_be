@@ -26,27 +26,37 @@ const ProductSchema = new mongoose.Schema(
     },
     stock: {
       type: Number,
-      default: 0,
+      default: undefined,
       min: [0, "Stock cannot be negative"],
     },
     location: {
       type: String,
-      default: "Ready Stock (Delhi)",
+      default: "",
       trim: true,
     },
     delivery: {
       type: String,
-      default: "Immediate Dispatch",
+      default: "",
       trim: true,
     },
     compliance: {
       type: String,
-      default: "MIL-STD-883 / ISO 9001",
+      default: "",
+      trim: true,
+    },
+    manufacturer: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    brand: {
+      type: String,
+      default: "",
       trim: true,
     },
     image: {
       type: String,
-      default: "/assets/products/transformers_chokes.jpg",
+      default: "",
       trim: true,
     },
     isHidden: {
@@ -75,6 +85,11 @@ const ProductSchema = new mongoose.Schema(
     slug: {
       type: String,
       trim: true,
+      index: true,
+    },
+    previousSlugs: {
+      type: [String],
+      default: [],
       index: true,
     },
     canonicalUrl: {

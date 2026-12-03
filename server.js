@@ -11,7 +11,7 @@ import seoRouter from "./routes/seo.js";
 import authRouter from "./routes/auth.js";
 import contactRouter from "./routes/contact.js";
 import { initStorage, readProducts, readCategories } from "./services/storageService.js";
-import { generateSitemapXml, generateRobotsTxt } from "./services/seoService.js";
+import { generateSitemapXml, generateRobotsTxt, getAuthoritativeOrigin } from "./services/seoService.js";
 import { connectDB } from "./config/db.js";
 
 dotenv.config();
@@ -110,7 +110,7 @@ app.get("/sitemap.xml", async (req, res) => {
   try {
     const products = await readProducts();
     const categories = await readCategories();
-    const baseUrl = process.env.BASE_URL || "https://trinexsystems.in";
+    const baseUrl = getAuthoritativeOrigin();
     const xml = generateSitemapXml({ products, categories, baseUrl });
     res.header("Content-Type", "application/xml; charset=utf-8");
     res.header("Cache-Control", "no-cache, no-store, must-revalidate");
@@ -123,7 +123,7 @@ app.get("/sitemap.xml", async (req, res) => {
 });
 
 app.get("/robots.txt", (req, res) => {
-  const baseUrl = process.env.BASE_URL || "https://trinexsystems.in";
+  const baseUrl = getAuthoritativeOrigin();
   const txt = generateRobotsTxt(baseUrl);
   res.header("Content-Type", "text/plain; charset=utf-8");
   res.header("Cache-Control", "no-cache, no-store, must-revalidate");

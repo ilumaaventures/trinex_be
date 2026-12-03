@@ -6,12 +6,13 @@ import {
   buildCompleteSeo,
   generateSitemapXml,
   generateRobotsTxt,
+  getAuthoritativeOrigin,
   renderSeoHtmlDocument,
 } from "../services/seoService.js";
 import {
   readProducts,
   readCategories,
-  getProductById,
+  resolveProductBySlugOrId,
 } from "../services/storageService.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -57,6 +58,8 @@ const FALLBACK_TEMPLATE = `<!doctype html>
 
 async function loadFrontendTemplate() {
   const candidates = [
+    path.join(__dirname, "..", "..", "trinex_fe", "dist", "index.html"),
+    path.join(__dirname, "..", "..", "trinex_fe", "index.html"),
     path.join(__dirname, "..", "..", "trinex", "dist", "index.html"),
     path.join(__dirname, "..", "..", "trinex", "index.html"),
   ];
@@ -78,7 +81,7 @@ router.get("/sitemap.xml", async (req, res) => {
   try {
     const products = await readProducts();
     const categories = await readCategories();
-    const baseUrl = process.env.BASE_URL || "https://trinexsystems.in";
+    const baseUrl = getAuthoritativeOrigin();
 
     const xml = generateSitemapXml({ products, categories, baseUrl });
     res.header("Content-Type", "application/xml; charset=utf-8");
@@ -96,7 +99,7 @@ router.get("/sitemap.xml", async (req, res) => {
  * Returns search engine crawl rules & pointer to sitemap.xml
  */
 router.get("/robots.txt", (req, res) => {
-  const baseUrl = process.env.BASE_URL || "https://trinexsystems.in";
+  const baseUrl = getAuthoritativeOrigin();
   const txt = generateRobotsTxt(baseUrl);
   res.header("Content-Type", "text/plain; charset=utf-8");
   res.header("Cache-Control", "no-cache, no-store, must-revalidate");
@@ -113,7 +116,7 @@ router.get("/summary", async (req, res) => {
   try {
     const products = await readProducts();
     const categories = await readCategories();
-    const baseUrl = process.env.BASE_URL || "https://trinexsystems.in";
+    const baseUrl = getAuthoritativeOrigin();
 
     const visibleCategories = categories.filter(
       (c) => !c.isHidden && !["demo", "dummy"].includes(String(c.id || "").toLowerCase())
@@ -175,11 +178,19 @@ router.post("/analyze", (req, res) => {
  */
 router.get("/render", async (req, res) => {
   try {
-    const baseUrl = process.env.BASE_URL || "https://trinexsystems.in";
+    const baseUrl = getAuthoritativeOrigin();
     const route = String(req.query.route || "products").toLowerCase();
     const slug = String(req.query.slug || "").trim();
     const categoryKey = String(req.query.category || "").trim();
     const searchQuery = String(req.query.search || "").trim();
+
+    if (route === "products" && (req.path === "/products/" || req.query.trailingSlash === "1")) {
+      const qs = new URLSearchParams();
+      if (categoryKey) qs.set("category", categoryKey);
+      if (searchQuery) qs.set("search", searchQuery);
+      const qStr = qs.toString();
+      return res.redirect(301, `${baseUrl}/products${qStr ? `?${qStr}` : ""}`);
+    }
 
     const [templateHtml, categories, allProducts] = await Promise.all([
       loadFrontendTemplate(),
@@ -190,7 +201,17 @@ router.get("/render", async (req, res) => {
     const products = Array.isArray(allProducts) ? allProducts : [];
 
     if (route === "product" && slug) {
-      const product = await getProductById(slug);
+      const cleanSlug = slug.replace(/\/+$/, "");
+      if (slug !== cleanSlug) {
+        return res.redirect(301, `${baseUrl}/products/${encodeURIComponent(cleanSlug)}`);
+      }
+
+      const resolved = await resolveProductBySlugOrId(cleanSlug);
+      if (resolved?.redirectToSlug && resolved.product && !resolved.product.isHidden) {
+        return res.redirect(301, `${baseUrl}/products/${resolved.redirectToSlug}`);
+      }
+
+      const product = resolved?.product || null;
       if (!product || product.isHidden) {
         const html = renderSeoHtmlDocument({
           templateHtml,

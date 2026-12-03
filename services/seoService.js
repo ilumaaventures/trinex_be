@@ -49,27 +49,93 @@ export function slugify(text) {
     .replace(/^-+|-+$/g, "");
 }
 
+export const PREFERRED_ORIGIN = "https://trinexsystems.in";
+
+export function getAuthoritativeOrigin() {
+  const candidate = String(process.env.PUBLIC_SITE_URL || process.env.BASE_URL || "").trim().replace(/\/+$/, "");
+  if (candidate && isValidPreferredCanonical(`${candidate}/`, "/")) {
+    return candidate;
+  }
+  return PREFERRED_ORIGIN;
+}
+
+export function isValidPreferredCanonical(candidateUrl, expectedPath = null) {
+  if (!candidateUrl || typeof candidateUrl !== "string") return false;
+  try {
+    const parsed = new URL(candidateUrl.trim());
+    const preferred = new URL(PREFERRED_ORIGIN);
+    if (parsed.protocol !== preferred.protocol) return false;
+    if (parsed.hostname !== preferred.hostname) return false;
+    if (parsed.port !== "") return false;
+    if (parsed.search !== "" || parsed.hash !== "") return false;
+    if (expectedPath !== null && parsed.pathname !== expectedPath) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const GENERIC_CATEGORY_IMAGES = new Set([
+  "resistors.jpg",
+  "capacitors.jpg",
+  "connectors.jpg",
+  "diodes_transistors.jpg",
+  "microcircuits.jpg",
+  "motors_generators.jpg",
+  "switches_fuses.jpg",
+  "transformers_chokes.jpg",
+]);
+
+export function classifyProductImage(imageUrl) {
+  const raw = String(imageUrl || "").trim();
+  if (!raw) return "missing";
+  if (/hero-bg\.(jpg|jpeg|png|webp)$/i.test(raw)) return "hero";
+  if (/(placeholder|default|no-image|vite\.svg|react\.svg)/i.test(raw)) return "placeholder";
+  const fileName = raw.split("?")[0].split("/").pop()?.toLowerCase() || "";
+  if (raw.includes("/assets/products/") && GENERIC_CATEGORY_IMAGES.has(fileName)) {
+    return "generic_category";
+  }
+  return "product_photo";
+}
+
+export function isRealProductImage(imageUrl) {
+  return classifyProductImage(imageUrl) === "product_photo";
+}
+
 export function buildCompleteSeo(product) {
-  const partNumber = (product.partNumber || "Component").trim();
-  const category = (product.category || "Defence Electronics").trim();
-  const description = (product.description || "Precision defence and aerospace component.").trim();
+  const partNumber = (product.partNumber || "").trim();
+  const category = (product.category || "").trim();
+  const rawDescription = (product.description || "").trim();
   const compliance = (product.compliance || "").trim();
   const complianceSuffix = compliance && compliance !== "Standard" ? ` (${compliance})` : "";
-  const baseDomain = (process.env.BASE_URL || "https://trinexsystems.in").replace(/\/+$/, "");
+  const baseDomain = PREFERRED_ORIGIN;
 
   // Slug
   const slug = product.slug ? slugify(product.slug) : slugify(`${partNumber}-${category}`);
+  const expectedPath = `/products/${slug}`;
+  const expectedCanonical = `${baseDomain}${expectedPath}`;
 
-  // Meta Title: Optimized for Google (Part Number first for maximum search ranking)
+  // Meta Title: Optimized for Google using verified attributes only
+  const titleLabel = [partNumber, category].filter(Boolean).join(" - ") || "Component";
   const metaTitle = product.metaTitle && product.metaTitle.trim()
     ? product.metaTitle.trim()
-    : `${partNumber} - ${category}${complianceSuffix} | Trinex Systems LLP`;
+    : `${titleLabel}${complianceSuffix} | Trinex Systems LLP`;
 
-  // Meta Description: 140-160 characters sweet spot with clear call to action
-  const descSnippet = truncateWords(description, 95).replace(/\.+$/, "");
+  // Meta Description: Built only from verified product attributes (never fabricated)
+  const descSnippet = rawDescription ? truncateWords(rawDescription, 110).replace(/\.+$/, "") : "";
+  const verifiedAvailabilityNote =
+    product.delivery && String(product.delivery).trim()
+      ? `${String(product.delivery).trim()} via Trinex Systems LLP.`
+      : "";
   const metaDescription = product.metaDescription && product.metaDescription.trim()
     ? product.metaDescription.trim()
-    : `${partNumber} ${category}${complianceSuffix}. ${descSnippet}. In stock with 4-7 days dispatch from Trinex Systems LLP, India.`;
+    : [
+        [partNumber, category].filter(Boolean).join(" ") + complianceSuffix,
+        descSnippet,
+        verifiedAvailabilityNote,
+      ]
+        .filter(Boolean)
+        .join(". ");
 
   // Keywords (filter out empty segments cleanly)
   const keywordParts = [
@@ -86,13 +152,11 @@ export function buildCompleteSeo(product) {
     ? product.metaKeywords.trim()
     : keywordParts.join(", ");
 
-  // Canonical URL (always normalized to active baseDomain)
-  const rawCanonical = product.canonicalUrl && product.canonicalUrl.trim()
-    ? product.canonicalUrl.trim()
-    : `${baseDomain}/products/${slug}`;
-  const canonicalUrl = rawCanonical.includes("trinexsystems.com")
-    ? `${baseDomain}/products/${slug}`
-    : rawCanonical;
+  // Strict Canonical URL validation via new URL()
+  const rawCanonical = product.canonicalUrl && product.canonicalUrl.trim() ? product.canonicalUrl.trim() : "";
+  const canonicalUrl = isValidPreferredCanonical(rawCanonical, expectedPath)
+    ? rawCanonical
+    : expectedCanonical;
 
   // Robots
   const robots = product.robots || "index, follow";
@@ -106,60 +170,87 @@ export function buildCompleteSeo(product) {
     ? product.ogDescription.trim()
     : metaDescription;
 
-  const ogImage = toAbsoluteUrl(product.ogImage || product.image || "/assets/hero-bg.jpg", baseDomain);
+  const hasActualProductImage = isRealProductImage(product.image);
+  const ogImage = hasActualProductImage
+    ? toAbsoluteUrl(product.image, baseDomain)
+    : product.ogImage && String(product.ogImage).trim()
+      ? toAbsoluteUrl(product.ogImage, baseDomain)
+      : product.image && String(product.image).trim()
+        ? toAbsoluteUrl(product.image, baseDomain)
+        : `${baseDomain}/assets/hero-bg.jpg`;
 
-  const offer = {
-    "@type": "Offer",
-    "url": canonicalUrl,
-    "availability": Number(product.stock) > 0 ? "https://schema.org/InStock" : "https://schema.org/PreOrder",
-    "itemCondition": "https://schema.org/NewCondition",
-    "seller": {
-      "@type": "Organization",
-      "name": "Trinex Systems LLP",
-      "url": baseDomain,
-    },
-  };
-  if (product.price !== undefined && product.price !== null && Number(product.price) > 0) {
-    offer.priceCurrency = "INR";
-    offer.price = String(product.price);
-  }
-
-  // Schema.org JSON-LD structured data
+  // Schema.org JSON-LD structured data (only verified product attributes, never fabricated)
   const structuredData = {
     "@context": "https://schema.org/",
     "@type": "Product",
-    "name": `${partNumber} - ${category}`,
-    "image": [ogImage],
+    "name": titleLabel,
+    ...(hasActualProductImage ? { "image": [toAbsoluteUrl(product.image, baseDomain)] } : {}),
     "description": metaDescription,
-    "sku": partNumber,
-    "mpn": partNumber,
-    "brand": {
-      "@type": "Brand",
-      "name": "Trinex Systems LLP"
-    },
-    "manufacturer": {
-      "@type": "Organization",
-      "name": "Trinex Systems LLP"
-    },
-    "category": category,
-    "additionalProperty": [
-      compliance ? { "@type": "PropertyValue", "name": "Compliance Standard", "value": compliance } : null,
-      product.location ? { "@type": "PropertyValue", "name": "Warehouse Location", "value": product.location } : null,
-      product.delivery ? { "@type": "PropertyValue", "name": "Dispatch Timeline", "value": product.delivery } : null,
-    ].filter(Boolean),
-    "offers": offer
+    ...(partNumber ? { "sku": partNumber, "mpn": partNumber } : {}),
+    ...(product.brand && String(product.brand).trim()
+      ? {
+          "brand": {
+            "@type": "Brand",
+            "name": String(product.brand).trim()
+          }
+        }
+      : {}),
+    ...(product.manufacturer && String(product.manufacturer).trim()
+      ? {
+          "manufacturer": {
+            "@type": "Organization",
+            "name": String(product.manufacturer).trim()
+          }
+        }
+      : {}),
+    ...(category ? { "category": category } : {}),
   };
+
+  const additionalProps = [
+    compliance ? { "@type": "PropertyValue", "name": "Compliance Standard", "value": compliance } : null,
+    product.location && String(product.location).trim()
+      ? { "@type": "PropertyValue", "name": "Warehouse Location", "value": String(product.location).trim() }
+      : null,
+    product.delivery && String(product.delivery).trim()
+      ? { "@type": "PropertyValue", "name": "Dispatch Timeline", "value": String(product.delivery).trim() }
+      : null,
+  ].filter(Boolean);
+  if (additionalProps.length > 0) {
+    structuredData.additionalProperty = additionalProps;
+  }
+
+  const hasVerifiedStock = product.stock !== undefined && product.stock !== null && !Number.isNaN(Number(product.stock));
+  const hasVerifiedPrice = product.price !== undefined && product.price !== null && Number(product.price) > 0;
+  if (hasVerifiedStock || hasVerifiedPrice) {
+    const offer = {
+      "@type": "Offer",
+      "url": canonicalUrl,
+      "itemCondition": "https://schema.org/NewCondition",
+      "seller": {
+        "@type": "Organization",
+        "name": "Trinex Systems LLP",
+        "url": baseDomain,
+      },
+    };
+    if (hasVerifiedStock) {
+      offer.availability = Number(product.stock) > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock";
+    }
+    if (hasVerifiedPrice) {
+      offer.priceCurrency = "INR";
+      offer.price = String(product.price);
+    }
+    structuredData.offers = offer;
+  }
 
   // Focus Keyword
   const focusKeyword = product.focusKeyword && product.focusKeyword.trim()
     ? product.focusKeyword.trim()
-    : `${partNumber}`;
+    : partNumber;
 
   // SEO Health Audit
   const lowerKeyword = focusKeyword.toLowerCase();
   const keywordInTitle = Boolean(focusKeyword && metaTitle.toLowerCase().includes(lowerKeyword));
   const keywordInDesc = Boolean(focusKeyword && metaDescription.toLowerCase().includes(lowerKeyword));
-  const keywordInSlug = Boolean(focusKeyword && slug.toLowerCase().includes(slugify(lowerKeyword)));
 
   const healthChecks = {
     hasTitle: Boolean(metaTitle && metaTitle.length >= 30 && metaTitle.length <= 65),
@@ -169,7 +260,7 @@ export function buildCompleteSeo(product) {
     hasFocusKeyword: Boolean(focusKeyword && focusKeyword.length > 1),
     keywordInTitle,
     keywordInDesc,
-    hasImage: Boolean(product.image || ogImage),
+    hasImage: hasActualProductImage,
   };
 
   const scoreItems = Object.values(healthChecks);
@@ -207,14 +298,24 @@ function isDummyProduct(p, hiddenCategoryKeys) {
   const slug = slugify(p.slug || `${p.partNumber}-${p.category}`);
   const catKey = String(p.categoryKey || "").trim().toLowerCase();
   const partNumber = String(p.partNumber || "").trim().toLowerCase();
+  const robotsDirective = String(p.robots || "").toLowerCase();
   return (
     Boolean(p.isHidden) ||
+    robotsDirective.includes("noindex") ||
     hiddenCategoryKeys.has(catKey) ||
     catKey === "demo" ||
     catKey === "dummy" ||
     slug === "sample-product-dummy" ||
     partNumber === "sample-product-dummy"
   );
+}
+
+function safeIsoDate(val, fallback) {
+  if (!val) return fallback;
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return fallback;
+  const now = new Date();
+  return (d > now ? now : d).toISOString().split("T")[0];
 }
 
 /**
@@ -235,7 +336,7 @@ export function generateSitemapXml({ products = [], categories = [], baseUrl = "
       loc: `${cleanBase}/products?category=${c.id || c.key || slugify(c.name)}`,
       priority: "0.8",
       changefreq: "weekly",
-      lastmod: c.updatedAt ? new Date(c.updatedAt).toISOString().split("T")[0] : now,
+      lastmod: safeIsoDate(c.updatedAt, now),
     }));
 
   const hiddenCategoryKeys = new Set(
@@ -250,7 +351,7 @@ export function generateSitemapXml({ products = [], categories = [], baseUrl = "
         loc: `${cleanBase}/products/${slug}`,
         priority: "0.8",
         changefreq: "weekly",
-        lastmod: p.updatedAt ? new Date(p.updatedAt).toISOString().split("T")[0] : now,
+        lastmod: safeIsoDate(p.updatedAt, now),
       };
     });
 
@@ -332,7 +433,7 @@ export function renderSeoHtmlDocument({
   if (routeType === "not-found") {
     title = "Component Not Found | Trinex Systems LLP";
     description = "The requested electronic component or part number was not found in active stock. Browse our certified defence & aerospace inventory.";
-    canonicalUrl = `${cleanBase}/products`;
+    canonicalUrl = "";
     robots = "noindex, follow";
     ssrBodyHtml = `
       <main class="max-w-5xl mx-auto px-6 py-16">
@@ -349,7 +450,7 @@ export function renderSeoHtmlDocument({
     title = seo.metaTitle;
     description = seo.metaDescription;
     keywords = seo.metaKeywords;
-    canonicalUrl = `${cleanBase}/products/${seo.slug}`;
+    canonicalUrl = seo.canonicalUrl;
     robots = `${seo.robots}, max-image-preview:large, max-snippet:-1`;
     ogType = "product";
     ogImage = seo.ogImage;
@@ -368,24 +469,36 @@ export function renderSeoHtmlDocument({
 
     const productNode = { ...seo.structuredData };
     delete productNode["@context"];
+    if (productNode.offers) {
+      productNode.offers = { ...productNode.offers, url: canonicalUrl };
+    }
     schemaGraph = [productNode, breadcrumbSchema];
+
+    const hasActualImg = isRealProductImage(product.image);
+    const actualImgUrl = hasActualImg ? toAbsoluteUrl(product.image, cleanBase) : "";
+    const hasStock = product.stock !== undefined && product.stock !== null && !Number.isNaN(Number(product.stock));
+    const specRows = [
+      product.partNumber ? `<dt>Part Number / SKU</dt><dd>${escapeHtml(product.partNumber)}</dd>` : "",
+      product.category ? `<dt>Category</dt><dd>${escapeHtml(product.category)}</dd>` : "",
+      product.manufacturer ? `<dt>Manufacturer</dt><dd>${escapeHtml(product.manufacturer)}</dd>` : "",
+      product.compliance ? `<dt>Compliance Standard</dt><dd>${escapeHtml(product.compliance)}</dd>` : "",
+      hasStock
+        ? `<dt>Stock Availability</dt><dd>${Number(product.stock) > 0 ? `${Number(product.stock)} Units In Stock` : "Out of Stock / Pre-Order"}</dd>`
+        : "",
+      product.location ? `<dt>Warehouse Location</dt><dd>${escapeHtml(product.location)}</dd>` : "",
+      product.delivery ? `<dt>Delivery Timeline</dt><dd>${escapeHtml(product.delivery)}</dd>` : "",
+    ].filter(Boolean);
 
     ssrBodyHtml = `
       <main class="max-w-5xl mx-auto px-6 py-12">
         <nav aria-label="Breadcrumb">
           <a href="/">Home</a> / <a href="/products">Products</a>${catKey ? ` / <a href="/products?category=${escapeHtml(catKey)}">${escapeHtml(product.category)}</a>` : ""} / <span>${escapeHtml(product.partNumber)}</span>
         </nav>
-        <h1>${escapeHtml(product.partNumber)} — ${escapeHtml(product.category)}${product.compliance ? ` (${escapeHtml(product.compliance)})` : ""}</h1>
-        <p>${escapeHtml(product.description)}</p>
-        <dl>
-          <dt>Part Number / SKU</dt><dd>${escapeHtml(product.partNumber)}</dd>
-          <dt>Category</dt><dd>${escapeHtml(product.category)}</dd>
-          <dt>Compliance Standard</dt><dd>${escapeHtml(product.compliance || "MIL-STD / ISO 9001")}</dd>
-          <dt>Stock Availability</dt><dd>${Number(product.stock) > 0 ? `${Number(product.stock)} Units In Stock` : "Available for Order"}</dd>
-          <dt>Warehouse Location</dt><dd>${escapeHtml(product.location || "Ready Stock (Delhi)")}</dd>
-          <dt>Delivery Timeline</dt><dd>${escapeHtml(product.delivery || "4-7 Days Delivery across India")}</dd>
-        </dl>
-        ${related.length > 0 ? `<section><h2>Related ${escapeHtml(product.category)} Components</h2><ul>${related.map((r) => `<li><a href="/products/${escapeHtml(r.slug || slugify(`${r.partNumber}-${r.category}`))}">${escapeHtml(r.partNumber)} — ${escapeHtml(r.description)}</a></li>`).join("")}</ul></section>` : ""}
+        <h1>${escapeHtml(product.partNumber)}${product.category ? ` — ${escapeHtml(product.category)}` : ""}${product.compliance ? ` (${escapeHtml(product.compliance)})` : ""}</h1>
+        ${hasActualImg ? `<img src="${escapeHtml(actualImgUrl)}" alt="${escapeHtml(product.partNumber)}${product.category ? ` - ${escapeHtml(product.category)}` : ""}" loading="eager" />` : ""}
+        ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
+        ${specRows.length > 0 ? `<dl>${specRows.join("\n")}</dl>` : ""}
+        ${related.length > 0 ? `<section><h2>Related ${escapeHtml(product.category)} Components</h2><ul>${related.map((r) => `<li><a href="/products/${escapeHtml(r.slug || slugify(`${r.partNumber}-${r.category}`))}">${escapeHtml(r.partNumber)}${r.description ? ` — ${escapeHtml(r.description)}` : ""}</a></li>`).join("")}</ul></section>` : ""}
       </main>`;
   } else {
     const isSearchPage = Boolean(String(searchQuery || "").trim());
@@ -482,7 +595,11 @@ export function renderSeoHtmlDocument({
   html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(title)}</title>`);
   html = html.replace(/<meta\s+name="description"[^>]*>/i, `<meta name="description" content="${escapeHtml(description)}" />`);
   html = html.replace(/<meta\s+name="keywords"[^>]*>/i, `<meta name="keywords" content="${escapeHtml(keywords)}" />`);
-  html = html.replace(/<link\s+rel="canonical"[^>]*>/i, `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`);
+  if (canonicalUrl) {
+    html = html.replace(/<link\s+rel="canonical"[^>]*>/i, `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`);
+  } else {
+    html = html.replace(/<link\s+rel="canonical"[^>]*>\s*/i, "");
+  }
   html = html.replace(/<meta\s+property="og:type"[^>]*>/i, `<meta property="og:type" content="${escapeHtml(ogType)}" />`);
   html = html.replace(/<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${escapeHtml(canonicalUrl)}" />`);
   html = html.replace(/<meta\s+property="og:title"[^>]*>/i, `<meta property="og:title" content="${escapeHtml(title)}" />`);

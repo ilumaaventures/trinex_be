@@ -122,7 +122,7 @@ router.post("/", requireAuth, async (req, res) => {
       data: newProduct
     });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 });
 
@@ -153,7 +153,7 @@ router.put("/:id", requireAuth, async (req, res) => {
       data: updated
     });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 });
 
