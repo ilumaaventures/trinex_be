@@ -22,14 +22,17 @@ const FALLBACK_TEMPLATE = `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- Google Tag Manager -->
-    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-K3PX2V4Q"></script>
-    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-P6CH4MP2"></script>
+    <!-- Google Tag Manager & Google Analytics (GA4) -->
     <script>
       window.dataLayer = window.dataLayer || [];
+      window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
       function gtag(){dataLayer.push(arguments);}
       gtag('js', new Date());
+      gtag('config', 'G-KXDW2PNYL1');
     </script>
+    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-K3PX2V4Q"></script>
+    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-P6CH4MP2"></script>
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-KXDW2PNYL1"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Trinex Systems LLP</title>
     <meta name="description" content="" />
@@ -112,8 +115,20 @@ router.get("/summary", async (req, res) => {
     const categories = await readCategories();
     const baseUrl = process.env.BASE_URL || "https://trinexsystems.in";
 
-    const visibleProducts = products.filter((p) => !p.isHidden);
-    const visibleCategories = categories.filter((c) => !c.isHidden);
+    const visibleCategories = categories.filter(
+      (c) => !c.isHidden && !["demo", "dummy"].includes(String(c.id || "").toLowerCase())
+    );
+    const hiddenKeys = new Set(
+      categories
+        .filter((c) => c.isHidden || ["demo", "dummy"].includes(String(c.id || "").toLowerCase()))
+        .map((c) => String(c.id || "").toLowerCase())
+    );
+    const visibleProducts = products.filter(
+      (p) =>
+        !p.isHidden &&
+        !hiddenKeys.has(String(p.categoryKey || "").toLowerCase()) &&
+        p.slug !== "sample-product-dummy"
+    );
     const totalIndexedUrls = 2 + visibleCategories.length + visibleProducts.length;
 
     res.json({

@@ -195,6 +195,28 @@ export function buildCompleteSeo(product) {
   };
 }
 
+function isDummyCategory(c) {
+  if (!c) return true;
+  const id = String(c.id || c.key || "").trim().toLowerCase();
+  const name = String(c.name || "").trim().toLowerCase();
+  return Boolean(c.isHidden) || id === "demo" || id === "dummy" || name === "dummy";
+}
+
+function isDummyProduct(p, hiddenCategoryKeys) {
+  if (!p) return true;
+  const slug = slugify(p.slug || `${p.partNumber}-${p.category}`);
+  const catKey = String(p.categoryKey || "").trim().toLowerCase();
+  const partNumber = String(p.partNumber || "").trim().toLowerCase();
+  return (
+    Boolean(p.isHidden) ||
+    hiddenCategoryKeys.has(catKey) ||
+    catKey === "demo" ||
+    catKey === "dummy" ||
+    slug === "sample-product-dummy" ||
+    partNumber === "sample-product-dummy"
+  );
+}
+
 /**
  * Generate XML Sitemap string compliant with Google Search Console sitemap protocol
  */
@@ -208,7 +230,7 @@ export function generateSitemapXml({ products = [], categories = [], baseUrl = "
   ];
 
   const categoryUrls = categories
-    .filter((c) => !c.isHidden)
+    .filter((c) => !isDummyCategory(c))
     .map((c) => ({
       loc: `${cleanBase}/products?category=${c.id || c.key || slugify(c.name)}`,
       priority: "0.8",
@@ -217,11 +239,11 @@ export function generateSitemapXml({ products = [], categories = [], baseUrl = "
     }));
 
   const hiddenCategoryKeys = new Set(
-    categories.filter((c) => c.isHidden).map((c) => String(c.id || c.key || "").toLowerCase())
+    categories.filter((c) => isDummyCategory(c)).map((c) => String(c.id || c.key || "").toLowerCase())
   );
 
   const productUrls = products
-    .filter((p) => !p.isHidden && !hiddenCategoryKeys.has(String(p.categoryKey || "").toLowerCase()))
+    .filter((p) => !isDummyProduct(p, hiddenCategoryKeys))
     .map((p) => {
       const slug = slugify(p.slug || `${p.partNumber}-${p.category}`);
       return {
